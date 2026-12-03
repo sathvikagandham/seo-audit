@@ -27,7 +27,8 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
         title_pass = 30 <= title_len <= 60
         
         meta_tag = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
-        meta_desc = meta_tag.get("content", "").strip() if meta_tag else ""
+        # FIX: Added (meta_tag.get("content") or "") to prevent NoneType crashes on empty content tags
+        meta_desc = (meta_tag.get("content") or "").strip() if meta_tag else ""
         meta_len = len(meta_desc)
         meta_pass = 70 <= meta_len <= 160
         
@@ -72,7 +73,8 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
     for p in crawl.pages:
         soup = BeautifulSoup(p.html, "html.parser")
         meta_robots = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
-        meta_content = meta_robots.get("content", "").lower() if meta_robots else ""
+        # FIX: Added (meta_robots.get("content") or "") to prevent NoneType crashes
+        meta_content = (meta_robots.get("content") or "").lower() if meta_robots else ""
         header_robots = p.headers.get("x-robots-tag", "").lower()
         if "noindex" in meta_content or "noindex" in header_robots:
             noindex_pages.append(p.url)
