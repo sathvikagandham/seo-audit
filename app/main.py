@@ -1,18 +1,25 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from app.schemas import AuditRequest, AuditReport
 from app.crawler import crawl_site, validate_url
 from app.metrics import evaluate_metrics
 from app.scoring import compute_overall_score
 from app.llm_advisor import generate_action_plan
+import traceback
 
 app = FastAPI(title="AI Marketing Intelligence Assistant")
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    traceback_str = traceback.format_exc()
+    print("GLOBAL EXCEPTION:", traceback_str)
+    return JSONResponse(status_code=500, content={"detail": f"Server error: {str(exc)}", "traceback": traceback_str})
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
-@app.post("/audit", response_model=AuditReport)
+@app.post("/audit")
 def audit(request: AuditRequest):
     try:
         validate_url(request.url)
@@ -32,7 +39,6 @@ def audit(request: AuditRequest):
             "crawl_errors": crawl.crawl_errors
         }
         
-        # Moved inside try/except so if LLM completely crashes, we catch it cleanly
         action_plan = generate_action_plan(report_dict)
         
         return AuditReport(
@@ -44,7 +50,9 @@ def audit(request: AuditRequest):
             crawl_errors=crawl.crawl_errors
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Audit failed: {str(e)}")
+        traceback_str = traceback.format_exc()
+        print("AUDIT EXCEPTION:", traceback_str)
+        return JSONResponse(status_code=500, content={"detail": f"Audit failed: {str(e)}", "traceback": traceback_str})
 
 @app.get("/", response_class=HTMLResponse)
 def index():

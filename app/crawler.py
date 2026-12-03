@@ -126,29 +126,33 @@ def crawl_site(
 
             content_type = (resp.headers.get("content-type") or "").lower()
             if resp.status_code == 200 and "text/html" in content_type:
-                soup = BeautifulSoup(resp.text, "html.parser")
-                internal_links = []
-                
-                for a_tag in soup.find_all("a", href=True):
-                    href = a_tag["href"]
-                    abs_url = urljoin(current_url, href)
+                # WRAP PARSING IN TRY/EXCEPT TO PREVENT RECURSION CRASHES ON COMPLEX HTML
+                try:
+                    soup = BeautifulSoup(resp.text, "html.parser")
+                    internal_links = []
                     
-                    if is_internal_link(abs_url, current_url):
-                        norm_url = normalize_url(abs_url)
-                        internal_links.append(norm_url)
+                    for a_tag in soup.find_all("a", href=True):
+                        href = a_tag["href"]
+                        abs_url = urljoin(current_url, href)
                         
-                        if norm_url not in visited and depth < max_depth:
-                            if norm_url not in discovered_from:
-                                discovered_from[norm_url] = current_url
-                            queue.append((norm_url, depth + 1))
+                        if is_internal_link(abs_url, current_url):
+                            norm_url = normalize_url(abs_url)
+                            internal_links.append(norm_url)
                             
-                pages.append(CrawledPage(
-                    url=current_url,
-                    status_code=resp.status_code,
-                    html=resp.text,
-                    headers=dict(resp.headers),
-                    internal_links=list(set(internal_links))
-                ))
+                            if norm_url not in visited and depth < max_depth:
+                                if norm_url not in discovered_from:
+                                    discovered_from[norm_url] = current_url
+                                queue.append((norm_url, depth + 1))
+                                
+                    pages.append(CrawledPage(
+                        url=current_url,
+                        status_code=resp.status_code,
+                        html=resp.text,
+                        headers=dict(resp.headers),
+                        internal_links=list(set(internal_links))
+                    ))
+                except Exception as e:
+                    crawl_errors.append(f"Error parsing HTML on {current_url}: {str(e)}")
                 
         except Exception as e:
             try:

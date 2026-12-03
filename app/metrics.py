@@ -15,31 +15,30 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
 
     metrics = []
     
-    # ---------------- METRIC 1: Title & Meta ----------------
     title_meta_details = []
     title_meta_pass_count = 0
-    
     for p in crawl.pages:
-        soup = BeautifulSoup(p.html, "html.parser")
-        title_tag = soup.find("title")
-        title = title_tag.get_text(strip=True) if title_tag else ""
-        title_len = len(title)
-        title_pass = 30 <= title_len <= 60
-        
-        meta_tag = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
-        meta_desc = (meta_tag.get("content") or "").strip() if meta_tag else ""
-        meta_len = len(meta_desc)
-        meta_pass = 70 <= meta_len <= 160
-        
-        page_pass = title_pass and meta_pass
-        if page_pass:
-            title_meta_pass_count += 1
+        try:
+            soup = BeautifulSoup(p.html, "html.parser")
+            title_tag = soup.find("title")
+            title = title_tag.get_text(strip=True) if title_tag else ""
+            title_len = len(title)
+            title_pass = 30 <= title_len <= 60
             
-        title_meta_details.append({
-            "url": p.url, "title": title, "title_length": title_len, "title_pass": title_pass,
-            "meta_description": meta_desc, "meta_length": meta_len, "meta_pass": meta_pass,
-            "page_pass": page_pass
-        })
+            meta_tag = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
+            meta_desc = (meta_tag.get("content") or "").strip() if meta_tag else ""
+            meta_len = len(meta_desc)
+            meta_pass = 70 <= meta_len <= 160
+            
+            page_pass = title_pass and meta_pass
+            if page_pass: title_meta_pass_count += 1
+            title_meta_details.append({
+                "url": p.url, "title": title, "title_length": title_len, "title_pass": title_pass,
+                "meta_description": meta_desc, "meta_length": meta_len, "meta_pass": meta_pass,
+                "page_pass": page_pass
+            })
+        except Exception:
+            title_meta_details.append({"url": p.url, "error": "Failed to parse HTML"})
         
     tm_score = (title_meta_pass_count / crawl.pages_crawled) * 100
     metrics.append(MetricResult(
@@ -47,7 +46,6 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
         summary=f"{title_meta_pass_count}/{crawl.pages_crawled} pages passed.", details={"pages": title_meta_details}
     ))
 
-    # ---------------- METRIC 2: Broken Internal Links ----------------
     broken_count = len(crawl.broken_links)
     broken_score = max(0.0, 100.0 - (25.0 * broken_count))
     metrics.append(MetricResult(
@@ -55,7 +53,6 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
         summary=f"Found {broken_count} broken links.", details={"broken_links": [b.model_dump() for b in crawl.broken_links]}
     ))
 
-    # ---------------- METRIC 3: AI Crawler & Indexability ----------------
     blocked_bots = []
     noindex_pages = []
     if crawl.robots_txt:
@@ -70,12 +67,15 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
                     blocked_bots.append(current_agent)
                     
     for p in crawl.pages:
-        soup = BeautifulSoup(p.html, "html.parser")
-        meta_robots = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
-        meta_content = (meta_robots.get("content") or "").lower() if meta_robots else ""
-        header_robots = p.headers.get("x-robots-tag", "").lower()
-        if "noindex" in meta_content or "noindex" in header_robots:
-            noindex_pages.append(p.url)
+        try:
+            soup = BeautifulSoup(p.html, "html.parser")
+            meta_robots = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
+            meta_content = (meta_robots.get("content") or "").lower() if meta_robots else ""
+            header_robots = p.headers.get("x-robots-tag", "").lower()
+            if "noindex" in meta_content or "noindex" in header_robots:
+                noindex_pages.append(p.url)
+        except Exception:
+            pass
 
     ai_score = 80.0 - (20.0 * len(blocked_bots)) - (20.0 if noindex_pages else 0.0)
     if crawl.llms_txt_present: ai_score += 20.0
@@ -87,42 +87,44 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
         details={"blocked_bots": blocked_bots, "noindex_pages": noindex_pages, "llms_txt_present": crawl.llms_txt_present}
     ))
 
-    # ---------------- METRIC 4: Structured Data (JSON-LD) ----------------
     json_ld_valid_pages = 0
     json_ld_errors = 0
     detected_types = set()
     
     for p in crawl.pages:
-        soup = BeautifulSoup(p.html, "html.parser")
-        scripts = soup.find_all("script", type="application/ld+json")
-        page_valid = False
-        
-        for script in scripts:
-            try:
-                data = json.loads(script.string or "")
-                items = data if isinstance(data, list) else [data]
-                for item in items:
-                    if isinstance(item, dict):
-                        if "@graph" in item and isinstance(item["@graph"], list):
-                            for g_item in item["@graph"]:
-                                if isinstance(g_item, dict) and "@type" in g_item:
-                                    page_valid = True
-                                    t = g_item["@type"]
-                                    if isinstance(t, str): detected_types.add(t)
-                                    elif isinstance(t, list):
-                                        for x in t:
-                                            if isinstance(x, str): detected_types.add(x)
-                        elif "@context" in item and "@type" in item:
-                            page_valid = True
-                            t = item["@type"]
-                            if isinstance(t, str): detected_types.add(t)
-                            elif isinstance(t, list):
-                                for x in t:
-                                    if isinstance(x, str): detected_types.add(x)
-            except Exception:
-                json_ld_errors += 1
-                
-        if page_valid: json_ld_valid_pages += 1
+        try:
+            soup = BeautifulSoup(p.html, "html.parser")
+            scripts = soup.find_all("script", type="application/ld+json")
+            page_valid = False
+            
+            for script in scripts:
+                try:
+                    data = json.loads(script.string or "")
+                    items = data if isinstance(data, list) else [data]
+                    for item in items:
+                        if isinstance(item, dict):
+                            if "@graph" in item and isinstance(item["@graph"], list):
+                                for g_item in item["@graph"]:
+                                    if isinstance(g_item, dict) and "@type" in g_item:
+                                        page_valid = True
+                                        t = g_item["@type"]
+                                        if isinstance(t, str): detected_types.add(t)
+                                        elif isinstance(t, list):
+                                            for x in t:
+                                                if isinstance(x, str): detected_types.add(x)
+                            elif "@context" in item and "@type" in item:
+                                page_valid = True
+                                t = item["@type"]
+                                if isinstance(t, str): detected_types.add(t)
+                                elif isinstance(t, list):
+                                    for x in t:
+                                        if isinstance(x, str): detected_types.add(x)
+                except Exception:
+                    json_ld_errors += 1
+                    
+            if page_valid: json_ld_valid_pages += 1
+        except Exception:
+            pass
             
     json_ld_pct = (json_ld_valid_pages / crawl.pages_crawled) * 100
     json_ld_score = max(0.0, json_ld_pct - (10.0 * json_ld_errors))
@@ -133,29 +135,31 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
         details={"valid_page_percentage": round(json_ld_pct, 1), "syntax_errors": json_ld_errors, "detected_types": list(detected_types)}
     ))
 
-    # ---------------- METRIC 5: Heading Hierarchy ----------------
     heading_pass_count = 0
     heading_details = []
     
     for p in crawl.pages:
-        soup = BeautifulSoup(p.html, "html.parser")
-        headings = soup.find_all(re.compile("^h[1-6]$"))
-        h1_texts = [h.get_text(strip=True) for h in headings if h.name == "h1"]
-        h1_texts = [t for t in h1_texts if t]
-        
-        h1_pass = len(h1_texts) == 1 and 10 <= len(h1_texts[0]) <= 70
-        skipped = False
-        levels = [int(h.name[1]) for h in headings]
-        prev_level = 0
-        for level in levels:
-            if prev_level > 0 and level > prev_level + 1:
-                skipped = True
-                break
-            prev_level = level
+        try:
+            soup = BeautifulSoup(p.html, "html.parser")
+            headings = soup.find_all(re.compile("^h[1-6]$"))
+            h1_texts = [h.get_text(strip=True) for h in headings if h.name == "h1"]
+            h1_texts = [t for t in h1_texts if t]
             
-        page_pass = h1_pass and not skipped
-        if page_pass: heading_pass_count += 1
-        heading_details.append({"url": p.url, "h1_count": len(h1_texts), "h1_pass": h1_pass, "skipped_levels": skipped, "page_pass": page_pass})
+            h1_pass = len(h1_texts) == 1 and 10 <= len(h1_texts[0]) <= 70
+            skipped = False
+            levels = [int(h.name[1]) for h in headings]
+            prev_level = 0
+            for level in levels:
+                if prev_level > 0 and level > prev_level + 1:
+                    skipped = True
+                    break
+                prev_level = level
+                
+            page_pass = h1_pass and not skipped
+            if page_pass: heading_pass_count += 1
+            heading_details.append({"url": p.url, "h1_count": len(h1_texts), "h1_pass": h1_pass, "skipped_levels": skipped, "page_pass": page_pass})
+        except Exception:
+            pass
         
     heading_pct = (heading_pass_count / crawl.pages_crawled) * 100
     
