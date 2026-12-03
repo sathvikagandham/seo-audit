@@ -142,3 +142,67 @@ def test_zero_page_crawl():
     m = evaluate_metrics(r)
     assert len(m) == 5
     assert all(metric.score == 0.0 for metric in m)
+
+# 7. JSON-LD Edge Cases (Malformed, List, @graph)
+def test_json_ld_edge_cases():
+    def handler(request):
+        if request.url.path == "/malformed":
+            return httpx.Response(200, text="<html><script type='application/ld+json'>{broken json</script></html>", headers={"content-type": "text/html"})
+        elif request.url.path == "/list":
+            return httpx.Response(200, text="""<html><script type='application/ld+json'>[{"@context":"https://schema.org","@type":"WebSite"}]</script></html>""", headers={"content-type": "text/html"})
+        elif request.url.path == "/graph":
+            return httpx.Response(200, text="""<html><script type='application/ld+json'>{"@context":"https://schema.org","@graph":[{"@type":"WebPage"}]}</script></html>""", headers={"content-type": "text/html"})
+        return httpx.Response(404)
+        
+    mock_c = create_mock_client(handler)
+    
+    # Test Malformed JSON
+    r1 = crawl_site("https://example.com/malformed", client=mock_c)
+    m1 = evaluate_metrics(r1)
+    assert m1[3].details["syntax_errors"] == 1
+    assert m1[3].passed is False
+    
+    # Test List format
+    r2 = crawl_site("https://example.com/list", client=mock_c)
+    m2 = evaluate_metrics(r2)
+    assert m2[3].details["syntax_errors"] == 0
+    assert "WebSite" in m2[3].details["detected_types"]
+    
+    # Test @graph format
+    r3 = crawl_site("https://example.com/graph", client=mock_c)
+    m3 = evaluate_metrics(r3)
+    assert m3[3].details["syntax_errors"] == 0
+    assert "WebPage" in m3[3].details["detected_types"]
+
+# 8. Redirect-based SSRF Protection
+def test_redirect_ssrf_protection():
+    def handler(request):
+        if request.url.path == "/":
+            # Simulate a malicious redirect to localhost
+            return httpx.Response(302, headers={"Location": "http://127.0.0.1/admin"})
+        return httpx.Response(404)
+        
+    mock_c = create_mock_client(handler)
+    r = crawl_site("https://example.com", client=mock_c)
+    
+    # Should terminate and log an error rather than following the redirect
+    assert r.pages_crawled == 0
+    assert len(r.crawl_errors) > 0
+    assert "restricted IP" in r.crawl_errors[0]
+
+# 9. Dirty HTML (Uppercase Meta tags, missing title)
+def test_dirty_html_meta():
+    def handler(request):
+        # Missing title, uppercase META description
+        return httpx.Response(200, text="""<html><head><META NAME="DESCRIPTION" content="This is a valid uppercase meta description that is between 70 and 160 characters long."></head><body></body></html>""", headers={"content-type": "text/html"})
+        
+    mock_c = create_mock_client(handler)
+    r = crawl_site("https://example.com", client=mock_c)
+    m = evaluate_metrics(r)
+    
+    tm_metric = next(m for m in m if m.name == "Title & Meta Description")
+    # Should gracefully handle missing title and find the uppercase meta
+    assert tm_metric.details["pages"][0]["title"] == ""
+    assert 70 <= tm_metric.details["pages"][0]["meta_length"] <= 160
+    assert tm_metric.details["pages"][0]["meta_pass"] is True
+    assert tm_metric.passed is False # Fails because title is missing
