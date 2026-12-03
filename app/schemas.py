@@ -1,9 +1,9 @@
-# Placeholder - extended in Stages 1, 2, 3
-from pydantic import BaseModel
-
+from pydantic import BaseModel, Field
 from typing import List, Dict, Optional, Any
+
 class AuditRequest(BaseModel):
     url: str
+    max_pages: int = Field(default=25, ge=1, le=50)
 
 class BrokenLink(BaseModel):
     url: str
@@ -29,13 +29,24 @@ class CrawlResult(BaseModel):
 class MetricResult(BaseModel):
     name: str
     passed: bool
-    score: float  # 0.0 to 100.0
+    score: float
     summary: str
     details: Dict[str, Any]
+
+class ActionItem(BaseModel):
+    priority: str
+    metric: str
+    action: str
+    impact: str
+
+class ActionPlan(BaseModel):
+    source: str
+    items: List[ActionItem]
 
 class AuditReport(BaseModel):
     url: str
     pages_crawled: int
     overall_score: float
     metrics: List[MetricResult]
+    action_plan: ActionPlan
     crawl_errors: List[str]
