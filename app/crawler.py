@@ -1,4 +1,3 @@
-# Placeholder - implemented in Stage 1
 import socket
 import ipaddress
 import time
@@ -11,7 +10,6 @@ from typing import Optional
 from app.schemas import CrawlResult, CrawledPage, BrokenLink
 
 def validate_url(url: str) -> str:
-    """Validates URL and protects against SSRF by blocking private/internal IPs."""
     url = url.strip()
     if not url:
         raise ValueError("URL cannot be empty.")
@@ -23,21 +21,17 @@ def validate_url(url: str) -> str:
         raise ValueError("URL must contain a valid hostname.")
 
     try:
-        # Resolve hostname to IP addresses
         addr_info = socket.getaddrinfo(parsed.hostname, None)
         for info in addr_info:
             ip = ipaddress.ip_address(info[4][0])
-            # Reject private (192.168.x.x), loopback (127.0.0.1), link-local, reserved, or unspecified (0.0.0.0)
             if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
                 raise ValueError(f"URL resolves to a restricted IP address: {ip}")
-            
     except socket.gaierror:
         raise ValueError("Could not resolve hostname. Check your network or proxy settings.")
         
     return url
 
 def normalize_url(url: str) -> str:
-    """Strips fragments (#) and trailing slashes to prevent duplicate crawling."""
     parsed = urlparse(url)._replace(fragment="")
     url = parsed.geturl()
     if url.endswith("/") and parsed.path != "/":
@@ -45,30 +39,22 @@ def normalize_url(url: str) -> str:
     return url
 
 def is_internal_link(link: str, base_url: str) -> bool:
-    """Determines if a link belongs to the same host and is a crawlable HTML page."""
     if link.startswith(("mailto:", "tel:", "javascript:")):
         return False
-        
     parsed = urlparse(link)
     base = urlparse(base_url)
-    
-    # Must be same hostname
     if parsed.netloc and parsed.netloc != base.netloc:
         return False
-        
-    # Skip static assets
     ext = parsed.path.split(".")[-1].lower()
     if ext in ("png", "jpg", "jpeg", "svg", "gif", "pdf", "css", "js", "zip"):
         return False
-        
     return True
 
 def _fetch_with_redirects(client: httpx.Client, url: str, max_redirects: int = 5) -> httpx.Response:
-    """Manually follows redirects while validating every new URL against SSRF."""
     current_url = url
     redirects = 0
     while redirects <= max_redirects:
-        validate_url(current_url) # Validate the redirect target!
+        validate_url(current_url)
         resp = client.get(current_url, follow_redirects=False)
         if resp.is_redirect:
             current_url = urljoin(current_url, resp.headers["location"])
@@ -85,18 +71,15 @@ def crawl_site(
     delay_seconds: float = 0.1,
     client: Optional[httpx.Client] = None
 ) -> CrawlResult:
-    """Breadth-First Search crawler with scope limits and polite rate limiting."""
     start_url = validate_url(start_url)
     base_url = f"{urlparse(start_url).scheme}://{urlparse(start_url).netloc}"
     
-    # Allow dependency injection for offline tests
     if client is None:
         client = httpx.Client(
             headers={"User-Agent": "SEOAuditBot/1.0 (Assignment)"},
             timeout=timeout
         )
 
-    # 1. Fetch robots.txt and llms.txt
     robots_txt = None
     llms_txt_present = False
     try:
@@ -104,7 +87,7 @@ def crawl_site(
         if r_resp.status_code == 200:
             robots_txt = r_resp.text
     except Exception:
-        pass # Graceful fallback if robots.txt fails
+        pass
 
     try:
         l_resp = _fetch_with_redirects(client, urljoin(base_url, "/llms.txt"))
@@ -113,13 +96,12 @@ def crawl_site(
     except Exception:
         pass
 
-    # 2. BFS Setup
     visited = set()
     queue = deque([(start_url, 0)])
     pages = []
     broken_links = []
     crawl_errors = []
-    discovered_from = {} # Tracks which page found which link
+    discovered_from = {}
 
     while queue and len(visited) < max_pages:
         current_url, depth = queue.popleft()
@@ -134,17 +116,16 @@ def crawl_site(
         try:
             resp = _fetch_with_redirects(client, current_url)
             
-            # Record 4xx / 5xx responses as broken links
             if resp.status_code >= 400:
                 broken_links.append(BrokenLink(
                     url=current_url,
                     status_code=resp.status_code,
                     found_on=discovered_from.get(current_url, "start_url")
                 ))
-                continue # Don't parse HTML if it's an error page
+                continue
 
-            # Parse HTML pages
-            if resp.status_code == 200 and "text/html" in resp.headers.get("content-type", ""):
+            content_type = (resp.headers.get("content-type") or "").lower()
+            if resp.status_code == 200 and "text/html" in content_type:
                 soup = BeautifulSoup(resp.text, "html.parser")
                 internal_links = []
                 
@@ -156,7 +137,6 @@ def crawl_site(
                         norm_url = normalize_url(abs_url)
                         internal_links.append(norm_url)
                         
-                        # Enqueue if unseen and within depth limit
                         if norm_url not in visited and depth < max_depth:
                             if norm_url not in discovered_from:
                                 discovered_from[norm_url] = current_url
@@ -167,12 +147,15 @@ def crawl_site(
                     status_code=resp.status_code,
                     html=resp.text,
                     headers=dict(resp.headers),
-                    internal_links=list(set(internal_links)) # Deduplicate per page
+                    internal_links=list(set(internal_links))
                 ))
                 
         except Exception as e:
-            # Catch timeouts, DNS errors, SSRF redirect blocks cleanly
-            crawl_errors.append(f"Error on {current_url}: {str(e)}")
+            try:
+                err_msg = str(e)
+            except:
+                err_msg = "Unknown encoding error"
+            crawl_errors.append(f"Error on {current_url}: {err_msg}")
 
     return CrawlResult(
         start_url=start_url,

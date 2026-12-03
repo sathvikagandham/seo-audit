@@ -7,7 +7,7 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
     if crawl.pages_crawled == 0:
         return [
             MetricResult(name="Title & Meta Description", passed=False, score=0.0, summary="No pages crawled.", details={}),
-            MetricResult(name="Broken Internal Links", passed=True, score=0.0, summary="No pages crawled.", details={}), # True because 0 broken links
+            MetricResult(name="Broken Internal Links", passed=True, score=0.0, summary="No pages crawled.", details={}),
             MetricResult(name="AI Crawler & Indexability", passed=False, score=0.0, summary="No pages crawled.", details={}),
             MetricResult(name="Structured Data (JSON-LD)", passed=False, score=0.0, summary="No pages crawled.", details={}),
             MetricResult(name="Heading Hierarchy", passed=False, score=0.0, summary="No pages crawled.", details={})
@@ -27,7 +27,6 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
         title_pass = 30 <= title_len <= 60
         
         meta_tag = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
-        # FIX: Added (meta_tag.get("content") or "") to prevent NoneType crashes on empty content tags
         meta_desc = (meta_tag.get("content") or "").strip() if meta_tag else ""
         meta_len = len(meta_desc)
         meta_pass = 70 <= meta_len <= 160
@@ -73,7 +72,6 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
     for p in crawl.pages:
         soup = BeautifulSoup(p.html, "html.parser")
         meta_robots = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
-        # FIX: Added (meta_robots.get("content") or "") to prevent NoneType crashes
         meta_content = (meta_robots.get("content") or "").lower() if meta_robots else ""
         header_robots = p.headers.get("x-robots-tag", "").lower()
         if "noindex" in meta_content or "noindex" in header_robots:
@@ -106,19 +104,22 @@ def evaluate_metrics(crawl: CrawlResult) -> list[MetricResult]:
                 for item in items:
                     if isinstance(item, dict):
                         if "@graph" in item and isinstance(item["@graph"], list):
-                            # @graph inherits @context from top-level, only check @type
                             for g_item in item["@graph"]:
                                 if isinstance(g_item, dict) and "@type" in g_item:
                                     page_valid = True
                                     t = g_item["@type"]
-                                    if isinstance(t, list): detected_types.update(t)
-                                    else: detected_types.add(t)
+                                    if isinstance(t, str): detected_types.add(t)
+                                    elif isinstance(t, list):
+                                        for x in t:
+                                            if isinstance(x, str): detected_types.add(x)
                         elif "@context" in item and "@type" in item:
                             page_valid = True
                             t = item["@type"]
-                            if isinstance(t, list): detected_types.update(t)
-                            else: detected_types.add(t)
-            except json.JSONDecodeError:
+                            if isinstance(t, str): detected_types.add(t)
+                            elif isinstance(t, list):
+                                for x in t:
+                                    if isinstance(x, str): detected_types.add(x)
+            except Exception:
                 json_ld_errors += 1
                 
         if page_valid: json_ld_valid_pages += 1
