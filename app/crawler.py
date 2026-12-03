@@ -30,8 +30,9 @@ def validate_url(url: str) -> str:
             # Reject private (192.168.x.x), loopback (127.0.0.1), link-local, reserved, or unspecified (0.0.0.0)
             if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
                 raise ValueError(f"URL resolves to a restricted IP address: {ip}")
+            
     except socket.gaierror:
-        raise ValueError("Could not resolve hostname.")
+        raise ValueError("Could not resolve hostname. Check your network or proxy settings.")
         
     return url
 
